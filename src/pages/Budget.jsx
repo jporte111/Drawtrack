@@ -6,9 +6,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { DollarSign, ExternalLink, Pencil, ArrowLeft, Plus } from "lucide-react";
+import { DollarSign, ExternalLink, Pencil, ArrowLeft, Plus, FileSpreadsheet } from "lucide-react";
 import BudgetMatrix from "@/components/budget/BudgetMatrix";
 import BudgetFormDialog from "@/components/budget/BudgetFormDialog";
+import BudgetImportDialog from "@/components/budget/BudgetImportDialog";
+import { useToast } from "@/components/ui/use-toast";
 import { getAuthoritativeBudget } from "@/lib/budgetCategories";
 
 export default function Budget() {
@@ -20,6 +22,8 @@ export default function Budget() {
   const [linkEditing, setLinkEditing] = useState(false);
   const [urlInput, setUrlInput] = useState("");
   const [savingLink, setSavingLink] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const { toast } = useToast();
 
   const { data: client, isLoading } = useQuery({
     queryKey: ["client", clientId],
@@ -47,10 +51,20 @@ export default function Budget() {
     e.preventDefault();
     setSavingLink(true);
     try {
-      await base44.entities.Client.update(clientId, { budget_url: urlInput.trim() });
+      const link = urlInput.trim();
+      await base44.entities.Client.update(clientId, { budget_url: link });
+      if (selectedBudget && selectedBudget.source_url !== link) {
+        await base44.entities.Budget.update(selectedBudget.id, { source_url: link });
+        queryClient.invalidateQueries({ queryKey: ["budgets", clientId] });
+      }
       queryClient.invalidateQueries({ queryKey: ["client", clientId] });
       queryClient.invalidateQueries({ queryKey: ["clients"] });
       setLinkEditing(false);
+      // A budget with no amounts yet: offer to pull them from the file just linked.
+      const existing = selectedBudgetId
+        ? await base44.entities.BudgetCategory.filter({ budget_id: selectedBudgetId })
+        : [];
+      if (existing.length === 0 && link) setImportOpen(true);
     } finally {
       setSavingLink(false);
     }
@@ -108,7 +122,14 @@ export default function Budget() {
             </a>
           )}
         </div>
-        <Button variant="ghost" size="sm" onClick={startLinkEdit}><Pencil className="w-3.5 h-3.5 mr-1" />{budgetUrl ? "Update Link" : "Set Link"}</Button>
+        <div className="flex items-center gap-1">
+          {budgetUrl && selectedBudget && (
+            <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
+              <FileSpreadsheet className="w-3.5 h-3.5 mr-1" />Import Budget
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={startLinkEdit}><Pencil className="w-3.5 h-3.5 mr-1" />{budgetUrl ? "Update Link" : "Set Link"}</Button>
+        </div>
       </div>
 
       {linkEditing && (
@@ -138,6 +159,22 @@ export default function Budget() {
       )}
 
       <BudgetFormDialog open={budgetDialogOpen} onOpenChange={setBudgetDialogOpen} clientId={clientId} budget={editingBudget} />
+
+      <BudgetImportDialog
+        open={importOpen}
+        onOpenChange={setImportOpen}
+        clientId={clientId}
+        budgetId={selectedBudgetId}
+        url={budgetUrl || selectedBudget?.source_url || ""}
+        onImported={({ updated, created }) => {
+          queryClient.invalidateQueries({ queryKey: ["budgetCategories", selectedBudgetId] });
+          queryClient.invalidateQueries({ queryKey: ["budgets", clientId] });
+          toast({
+            title: "Budget imported",
+            description: `${created} categories added, ${updated} updated with amounts from the linked file.`,
+          });
+        }}
+      />
     </div>
   );
 }
