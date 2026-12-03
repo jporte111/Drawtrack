@@ -11,7 +11,8 @@ import { invoiceStatusConfig } from "@/lib/invoiceStatus";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
 import DrawPackageCheck from "./DrawPackageCheck";
-import { JLM_SENDER, primaryFirstName, standardNote } from "@/lib/invoiceEmail";
+import { JLM_SENDER, JLM_LOGO_URL, primaryFirstName, standardNote } from "@/lib/invoiceEmail";
+import { Image } from "@/components/ui/image";
 import { uploadBudgetProgressReport } from "@/lib/budgetProgressPdf";
 import { useToast } from "@/components/ui/use-toast";
 
@@ -135,6 +136,15 @@ export default function ClientInvoiceViewDialog({ open, onOpenChange, invoice })
         </DialogHeader>
 
         <div className="border rounded-xl overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-5 py-4 border-b">
+            <Image
+              src={JLM_LOGO_URL}
+              alt="JLM Development Inc."
+              fittingType="fit"
+              className="h-9 w-[96px]"
+            />
+            <span className="text-xs uppercase tracking-wide text-slate-500">Invoice</span>
+          </div>
           <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3 p-5 border-b bg-slate-50">
             <div>
               <div className="text-xs uppercase tracking-wide text-slate-500 mb-1">Bill To</div>

@@ -8,6 +8,7 @@ import { readInvoiceDate } from "@/lib/invoiceDate";
 import DocStatusButton from "./DocStatusButton";
 import AddChargeDialog from "./AddChargeDialog";
 import AddInvoiceDialog from "./AddInvoiceDialog";
+import LedgerExportDialog from "./LedgerExportDialog";
 import { categorizeExpense } from "@/lib/charges";
 import { exportLedgerCsv } from "@/lib/ledgerExport";
 import EditableAmount from "./EditableAmount";
@@ -38,6 +39,7 @@ export default function InvoiceLedger({ drawId }) {
   const [categorizing, setCategorizing] = useState(false);
   const [catProgress, setCatProgress] = useState("");
   const [droppedFiles, setDroppedFiles] = useState([]);
+  const [exportOpen, setExportOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [dating, setDating] = useState(false);
   const [dateProgress, setDateProgress] = useState("");
@@ -566,7 +568,7 @@ export default function InvoiceLedger({ drawId }) {
           <Button
             size="sm"
             variant="outline"
-            onClick={() => exportLedgerCsv({ groupList, draw: drawCycle, client, clientName: ownerNames })}
+            onClick={() => setExportOpen(true)}
             disabled={lineCount === 0}
           >
             <Download className="w-4 h-4 mr-1" />Export to Excel
@@ -797,6 +799,11 @@ export default function InvoiceLedger({ drawId }) {
         clientId={drawCycle?.client_id}
         categories={categoryOptions}
         initialFiles={droppedFiles}
+      />
+      <LedgerExportDialog
+        open={exportOpen}
+        onOpenChange={setExportOpen}
+        onExport={(columns) => exportLedgerCsv({ groupList, draw: drawCycle, columns })}
       />
       <AddInvoiceDialog
         open={addInvoiceOpen}

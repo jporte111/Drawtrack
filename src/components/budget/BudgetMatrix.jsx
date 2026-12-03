@@ -87,6 +87,8 @@ export default function BudgetMatrix({ clientId, budgetId, budgetSourceUrl }) {
     (uncategorized[drawId]?.pending || 0);
 
   const grandBudget = sortedCategories.reduce((sum, c) => sum + categoryBudget(c), 0);
+  const grandOriginal = sortedCategories.reduce((sum, c) => sum + (Number(c.original_budget) || 0), 0);
+  const grandRevised = sortedCategories.reduce((sum, c) => sum + (Number(c.revised_budget) || 0), 0);
   const grandSpent = sortedCategories.reduce((sum, c) => sum + categorySpent(c.id), 0);
   const grandPending = sortedCategories.reduce((sum, c) => sum + categoryPending(c.id), 0);
 
@@ -125,11 +127,12 @@ export default function BudgetMatrix({ clientId, budgetId, budgetSourceUrl }) {
       </div>
 
       <div className="overflow-x-auto border rounded-xl">
-        <table className="w-full text-sm min-w-[640px]">
+        <table className="w-full text-sm min-w-[820px]">
           <thead>
             <tr className="border-b bg-slate-50 text-left text-xs text-slate-500 uppercase tracking-wide">
               <th className="px-4 py-3 font-semibold sticky left-0 bg-slate-50">Category</th>
-              <th className="px-4 py-3 font-semibold text-right">Updated Budget</th>
+              <th className="px-4 py-3 font-semibold text-right">Original Budget</th>
+              <th className="px-4 py-3 font-semibold text-right">Revised Budget</th>
               {draws.map((d) => (
                 <th key={d.id} className="px-4 py-3 font-semibold text-right whitespace-nowrap">
                   <div className="flex flex-col items-end">
@@ -156,6 +159,7 @@ export default function BudgetMatrix({ clientId, budgetId, budgetSourceUrl }) {
                   <td className="px-4 py-2.5 font-medium text-slate-900 sticky left-0 bg-white">
                     {cat.name}
                   </td>
+                  <td className="px-4 py-2.5 text-right text-slate-600 tabular-nums">{formatCurrency(cat.original_budget)}</td>
                   <td className="px-4 py-2.5 text-right text-slate-700 tabular-nums">{formatCurrency(budget)}</td>
                   {draws.map((d) => {
                     const approved = cellTotal(cat.id, d.id, "approved");
@@ -192,6 +196,7 @@ export default function BudgetMatrix({ clientId, budgetId, budgetSourceUrl }) {
                   <AlertTriangle className="w-3.5 h-3.5" /> Uncategorized
                 </td>
                 <td className="px-4 py-2.5 text-right text-slate-400">—</td>
+                <td className="px-4 py-2.5 text-right text-slate-400">—</td>
                 {draws.map((d) => {
                   const approved = uncategorized[d.id]?.approved || 0;
                   const pend = uncategorized[d.id]?.pending || 0;
@@ -213,7 +218,8 @@ export default function BudgetMatrix({ clientId, budgetId, budgetSourceUrl }) {
           <tfoot>
             <tr className="border-t-2 bg-slate-100 font-semibold">
               <td className="px-4 py-3 text-slate-900 sticky left-0 bg-slate-100">Grand Total</td>
-              <td className="px-4 py-3 text-right tabular-nums">{formatCurrency(grandBudget)}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{formatCurrency(grandOriginal)}</td>
+              <td className="px-4 py-3 text-right tabular-nums">{formatCurrency(grandRevised)}</td>
               {draws.map((d) => (
                 <td key={d.id} className="px-4 py-3 text-right tabular-nums">
                   {formatCurrency(drawApprovedTotal(d.id))}

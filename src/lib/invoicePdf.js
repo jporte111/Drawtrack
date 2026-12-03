@@ -1,4 +1,5 @@
 import { jsPDF } from "jspdf";
+import { JLM_LOGO_URL } from "./invoiceEmail";
 
 const COMPANY = "JLM Development Inc.";
 const MARGIN = 48;
@@ -19,30 +20,55 @@ function dateLabel(value) {
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 }
 
-export function downloadInvoicePdf(invoice) {
+// The JLM mark, embedded as a data URL so jsPDF can draw it on the page.
+async function loadLogo(height = 44) {
+  try {
+    const res = await fetch(JLM_LOGO_URL);
+    if (!res.ok) return null;
+    const blob = await res.blob();
+    const dataUrl = await new Promise((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = () => resolve("");
+      reader.readAsDataURL(blob);
+    });
+    if (!dataUrl) return null;
+    const img = new Image();
+    img.src = dataUrl;
+    await img.decode().catch(() => {});
+    if (!img.naturalWidth || !img.naturalHeight) return null;
+    return { dataUrl, height, width: (img.naturalWidth / img.naturalHeight) * height };
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadInvoicePdf(invoice) {
   const doc = new jsPDF({ unit: "pt", format: "letter" });
   const items = Array.isArray(invoice.line_items) ? invoice.line_items : [];
   const total = invoice.total != null ? invoice.total : items.reduce((s, i) => s + (Number(i.amount) || 0), 0);
 
-  // Header band
-  doc.setFillColor(15, 23, 42);
-  doc.rect(0, 0, PAGE_W, 104, "F");
-  doc.setTextColor(255, 255, 255);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(16);
-  doc.text(COMPANY, MARGIN, 48);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(10);
-  doc.setTextColor(203, 213, 225);
-  doc.text(`Invoice ${invoice.invoice_number || ""}`, MARGIN, 70);
+  // Header: the JLM mark on white, with the invoice title on the right.
+  const logo = await loadLogo();
+  if (logo) {
+    doc.addImage(logo.dataUrl, "PNG", MARGIN, 30, logo.width, logo.height);
+  } else {
+    doc.setTextColor(15, 23, 42);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(16);
+    doc.text(COMPANY, MARGIN, 52);
+  }
   doc.setFont("helvetica", "bold");
   doc.setFontSize(20);
-  doc.setTextColor(255, 255, 255);
-  doc.text("INVOICE", PAGE_W - MARGIN, 52, { align: "right" });
+  doc.setTextColor(15, 23, 42);
+  doc.text("INVOICE", PAGE_W - MARGIN, 50, { align: "right" });
   doc.setFont("helvetica", "normal");
   doc.setFontSize(10);
-  doc.setTextColor(203, 213, 225);
-  doc.text(dateLabel(invoice.invoice_date), PAGE_W - MARGIN, 72, { align: "right" });
+  doc.setTextColor(100, 116, 139);
+  doc.text(`Invoice ${invoice.invoice_number || ""}`, PAGE_W - MARGIN, 68, { align: "right" });
+  doc.text(dateLabel(invoice.invoice_date), PAGE_W - MARGIN, 82, { align: "right" });
+  doc.setDrawColor(226, 232, 240);
+  doc.line(MARGIN, 104, PAGE_W - MARGIN, 104);
 
   // Bill to
   let y = 150;

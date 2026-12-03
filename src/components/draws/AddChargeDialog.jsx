@@ -298,9 +298,19 @@ export default function AddChargeDialog({ open, onOpenChange, drawId, clientId, 
                 <SelectTrigger><SelectValue placeholder="Select category" /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={UNCATEGORIZED}>Not sure — flag for review</SelectItem>
-                  {categories.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>
-                  ))}
+                  {categories.map((c) => {
+                    const budget = c.revised_budget != null ? c.revised_budget : c.original_budget;
+                    return (
+                      <SelectItem key={c.id} value={c.id}>
+                        <span className="flex w-full items-center justify-between gap-4">
+                          <span>{c.name}</span>
+                          {budget != null && (
+                            <span className="text-xs text-slate-500 tabular-nums">{formatCurrency(budget)}</span>
+                          )}
+                        </span>
+                      </SelectItem>
+                    );
+                  })}
                 </SelectContent>
               </Select>
             </div>

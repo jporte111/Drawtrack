@@ -4,6 +4,8 @@ import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
 import { Download, CreditCard, CheckCircle2 } from "lucide-react";
 import { downloadInvoicePdf } from "@/lib/invoicePdf";
+import { JLM_LOGO_URL } from "@/lib/invoiceEmail";
+import { Image } from "@/components/ui/image";
 import { formatCurrency, formatDate } from "@/lib/format";
 
 const COMPANY = "JLM Development Inc.";
@@ -72,8 +74,15 @@ export default function PublicInvoice() {
         <div className="bg-white border rounded-xl overflow-hidden shadow-sm">
           <div className="bg-slate-900 text-white px-6 py-6 flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
             <div>
-              <div className="text-lg font-semibold">{COMPANY}</div>
-              <div className="text-sm text-slate-300 mt-0.5">Invoice {invoice.invoice_number}</div>
+              <div className="inline-flex items-center rounded bg-white px-2.5 py-1.5">
+                <Image
+                  src={JLM_LOGO_URL}
+                  alt={COMPANY}
+                  fittingType="fit"
+                  className="h-9 w-[96px]"
+                />
+              </div>
+              <div className="text-sm text-slate-300 mt-2">Invoice {invoice.invoice_number}</div>
             </div>
             <div className="sm:text-right">
               <div className="text-2xl font-bold tracking-tight">INVOICE</div>
@@ -92,7 +101,6 @@ export default function PublicInvoice() {
             </div>
             <div className="text-sm text-slate-600 sm:text-right space-y-1">
               <div><span className="text-slate-500">Invoice #:</span> {invoice.invoice_number}</div>
-              <div><span className="text-slate-500">Date:</span> {formatDate(invoice.invoice_date)}</div>
               <div><span className="text-slate-500">Date:</span> {formatDate(invoice.invoice_date)}</div>
               {invoice.project_name && <div><span className="text-slate-500">Project:</span> {invoice.project_name}</div>}
               {invoice.draw_name && <div><span className="text-slate-500">Draw:</span> {invoice.draw_name}</div>}
