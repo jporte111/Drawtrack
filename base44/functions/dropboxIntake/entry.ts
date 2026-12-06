@@ -30,12 +30,23 @@ function matchFolder(name, folders) {
   });
 }
 
+const BASE_FOLDER = '/NAMASTE/CLIENTS';
+
 export default async function(req) {
   try {
     const base44 = createClientFromRequest(req);
 
-    const body = await req.json().catch(() => ({}));
-    const baseFolder = body.folder_path || '/NAMASTE/CLIENTS';
+    // Base44 runs backend functions for any caller, signed in or not, even on a
+    // private app. This function writes vendors, links, draw lines and invoice
+    // documents with the service role, so only a signed-in admin may run it.
+    // Checked before the request body, the connector or any entity is touched.
+    // (A signed-out auth.me() throws 401, or 403 on a private app: both are refused.)
+    const caller = await base44.auth.me().catch(() => null);
+    if (!caller) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    if (caller.role !== 'admin') return Response.json({ error: 'Forbidden' }, { status: 403 });
+
+    // The folder is fixed here and never taken from the request.
+    const baseFolder = BASE_FOLDER;
 
     let connection;
     try {
@@ -203,6 +214,7 @@ export default async function(req) {
 
     return Response.json({ imported: totalImported, skipped: totalSkipped, base_folder: baseFolder, clients: clientResults });
   } catch (error) {
-    return Response.json({ error: error.message }, { status: 500 });
+    // The error's name only: a message can carry a Dropbox path or a URL.
+    return Response.json({ error: (error && error.name) || 'Error' }, { status: 500 });
   }
 }
