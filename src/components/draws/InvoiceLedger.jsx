@@ -9,6 +9,7 @@ import DocStatusButton from "./DocStatusButton";
 import AddChargeDialog from "./AddChargeDialog";
 import AddInvoiceDialog from "./AddInvoiceDialog";
 import LedgerExportDialog from "./LedgerExportDialog";
+import ProjectReleasesDialog from "./ProjectReleasesDialog";
 import { categorizeExpense } from "@/lib/charges";
 import { exportLedgerCsv } from "@/lib/ledgerExport";
 import EditableAmount from "./EditableAmount";
@@ -40,6 +41,7 @@ export default function InvoiceLedger({ drawId }) {
   const [catProgress, setCatProgress] = useState("");
   const [droppedFiles, setDroppedFiles] = useState([]);
   const [exportOpen, setExportOpen] = useState(false);
+  const [releasesOpen, setReleasesOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [dating, setDating] = useState(false);
   const [dateProgress, setDateProgress] = useState("");
@@ -568,6 +570,14 @@ export default function InvoiceLedger({ drawId }) {
           <Button
             size="sm"
             variant="outline"
+            onClick={() => setReleasesOpen(true)}
+            disabled={lineCount === 0}
+          >
+            <FileText className="w-4 h-4 mr-1" />Project Releases
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
             onClick={() => setExportOpen(true)}
             disabled={lineCount === 0}
           >
@@ -811,6 +821,11 @@ export default function InvoiceLedger({ drawId }) {
         drawVendorId={addInvoiceDVId}
         drawId={drawId}
         retentionRate={retentionEnabled ? client?.retention_rate ?? DEFAULT_RETENTION_RATE : null}
+      />
+      <ProjectReleasesDialog
+        open={releasesOpen}
+        onOpenChange={setReleasesOpen}
+        clientId={drawCycle?.client_id}
       />
     </div>
   );

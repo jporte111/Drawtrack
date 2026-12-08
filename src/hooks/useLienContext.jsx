@@ -29,5 +29,5 @@ export default function useLienContext({ drawVendorId, clientVendorId }) {
     enabled: !!clientId,
   });
 
-  return { client, drawCycle };
+  return { client, drawCycle, drawVendor };
 }

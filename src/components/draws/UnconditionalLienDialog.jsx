@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
@@ -6,28 +6,76 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { Loader2, FileText, Upload } from "lucide-react";
 import LienFormFields from "./LienFormFields";
 import useLienContext from "@/hooks/useLienContext";
+import useProjectVendorTotals from "@/hooks/useProjectVendorTotals";
 import { formatCurrency } from "@/lib/format";
 
 export default function UnconditionalLienDialog({ open, onOpenChange, clientVendorId, drawVendorId, vendorName, projectName, drawAmount, grossAmount, retentionAmount }) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(null); // 'generate' | 'upload'
   const [error, setError] = useState(null);
-  const { client, drawCycle } = useLienContext({ drawVendorId, clientVendorId });
+  const { client, drawCycle, drawVendor } = useLienContext({ drawVendorId, clientVendorId });
   const [fields, setFields] = useState({});
+  const amountTouched = useRef(false);
+
+  // An unconditional release covers the vendor's whole project, not one draw.
+  const { data: projectTotals } = useProjectVendorTotals(open ? client?.id || drawCycle?.client_id : null);
+  const vendorKey = drawVendor?.vendor_id || `name:${drawVendor?.vendor_name || ""}`;
+  const projectTotal = projectTotals?.totalsByVendor?.[vendorKey];
+  const projectGross = projectTotal?.gross ?? grossAmount ?? 0;
+  const projectRetention = projectTotal?.retained ?? retentionAmount ?? 0;
+  const projectNet = projectTotal?.net ?? drawAmount ?? 0;
+  const throughDate =
+    projectTotal?.throughDate || projectTotals?.latestDrawDate || drawCycle?.draw_date || "";
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      amountTouched.current = false;
+      return;
+    }
     setFields({
       customer: client?.name || "",
       owner: client?.name || "",
       location: client?.address || drawCycle?.project_name || projectName || "",
-      throughDate: drawCycle?.draw_date || "",
-      amount: drawAmount ?? "",
+      throughDate,
+      amount: projectTotal ? projectNet : (drawAmount ?? ""),
     });
   }, [open, client?.id, drawCycle?.id]);
 
+  // Fill in the project-wide amount and through date once the totals arrive.
+  useEffect(() => {
+    if (!open || !projectTotal) return;
+    setFields((f) => ({
+      ...f,
+      throughDate: throughDate || f.throughDate,
+      amount: amountTouched.current ? f.amount : projectNet,
+    }));
+  }, [open, projectTotal, projectNet, throughDate]);
+
+  const handleFieldsChange = (next) => {
+    if (next.amount !== fields.amount) amountTouched.current = true;
+    setFields(next);
+  };
+
   const refresh = () => {
     queryClient.invalidateQueries({ queryKey: ["documents"] });
+  };
+
+  // One release per vendor: replace the vendor's existing unconditional release if there is one.
+  const saveReleaseFile = async (fileUrl, amount) => {
+    const existing = await base44.entities.Document.filter({
+      client_vendor_id: clientVendorId,
+      document_type: "unconditional_lien_release",
+    });
+    const patch = { file_url: fileUrl, status: "complete", amount, source: "manual" };
+    if (existing[0]) {
+      await base44.entities.Document.update(existing[0].id, patch);
+    } else {
+      await base44.entities.Document.create({
+        client_vendor_id: clientVendorId,
+        document_type: "unconditional_lien_release",
+        ...patch,
+      });
+    }
   };
 
   const handleGenerate = async () => {
@@ -38,7 +86,7 @@ export default function UnconditionalLienDialog({ open, onOpenChange, clientVend
         form_type: "unconditional",
         vendor_name: vendorName,
         project_name: projectName,
-        draw_amount: drawAmount,
+        draw_amount: projectNet,
         fields: {
           claimant: vendorName,
           customer: fields.customer,
@@ -54,13 +102,7 @@ export default function UnconditionalLienDialog({ open, onOpenChange, clientVend
       for (let i = 0; i < byteChars.length; i++) bytes[i] = byteChars.charCodeAt(i);
       const file = new File([bytes], data.filename, { type: "application/pdf" });
       const up = await base44.integrations.Core.UploadFile({ file });
-      await base44.entities.Document.create({
-        client_vendor_id: clientVendorId,
-        document_type: "unconditional_lien_release",
-        status: "complete",
-        file_url: up.file_url,
-        source: "manual",
-      });
+      await saveReleaseFile(up.file_url, fields.amount === "" ? null : Number(fields.amount));
       refresh();
       onOpenChange(false);
     } catch (e) {
@@ -77,13 +119,7 @@ export default function UnconditionalLienDialog({ open, onOpenChange, clientVend
     setError(null);
     try {
       const up = await base44.integrations.Core.UploadFile({ file });
-      await base44.entities.Document.create({
-        client_vendor_id: clientVendorId,
-        document_type: "unconditional_lien_release",
-        status: "complete",
-        file_url: up.file_url,
-        source: "manual",
-      });
+      await saveReleaseFile(up.file_url, projectNet || null);
       refresh();
       onOpenChange(false);
     } catch (err) {
@@ -99,7 +135,7 @@ export default function UnconditionalLienDialog({ open, onOpenChange, clientVend
         <DialogHeader>
           <DialogTitle>Unconditional Lien Release</DialogTitle>
           <DialogDescription>
-            One per vendor per client. Pre-filled from this draw — review the fields, then generate or upload a signed copy.
+            One per vendor per project. Pre-filled with this vendor's total across every draw — review the fields, then generate or upload a signed copy.
           </DialogDescription>
         </DialogHeader>
 
@@ -108,15 +144,20 @@ export default function UnconditionalLienDialog({ open, onOpenChange, clientVend
           <div className="flex justify-between"><span className="text-slate-500">Project:</span><span className="font-medium text-slate-900">{drawCycle?.project_name || projectName || "—"}</span></div>
         </div>
 
-        {retentionAmount > 0 && (
-          <div className="bg-slate-50 rounded-lg p-4 space-y-2 text-sm mb-2">
-            <div className="flex justify-between"><span className="text-slate-500">Total invoiced:</span><span className="font-medium text-slate-900">{formatCurrency(grossAmount)}</span></div>
-            <div className="flex justify-between"><span className="text-slate-500">Less retention withheld:</span><span className="font-medium text-slate-900">−{formatCurrency(retentionAmount)}</span></div>
-            <div className="flex justify-between border-t pt-2"><span className="text-slate-600">Amount paid (on release):</span><span className="font-semibold text-slate-900">{formatCurrency(drawAmount)}</span></div>
-          </div>
-        )}
+        <div className="bg-slate-50 rounded-lg p-4 space-y-2 text-sm mb-2">
+          <div className="flex justify-between"><span className="text-slate-500">Total invoiced (all draws):</span><span className="font-medium text-slate-900">{formatCurrency(projectGross)}</span></div>
+          {projectRetention > 0 && (
+            <div className="flex justify-between"><span className="text-slate-500">Less retention withheld:</span><span className="font-medium text-slate-900">−{formatCurrency(projectRetention)}</span></div>
+          )}
+          <div className="flex justify-between border-t pt-2"><span className="text-slate-600">Amount paid (on release):</span><span className="font-semibold text-slate-900">{formatCurrency(projectNet)}</span></div>
+          {projectTotal && (
+            <div className="text-xs text-slate-500">
+              {projectTotal.invoiceCount} invoice{projectTotal.invoiceCount === 1 ? "" : "s"} across {projectTotal.drawIds.length} draw{projectTotal.drawIds.length === 1 ? "" : "s"}
+            </div>
+          )}
+        </div>
 
-        <LienFormFields values={fields} onChange={setFields} />
+        <LienFormFields values={fields} onChange={handleFieldsChange} />
 
         {error && <p className="text-sm text-red-600">{error}</p>}
 
