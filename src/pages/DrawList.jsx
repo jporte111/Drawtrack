@@ -2,16 +2,18 @@ import React, { useState } from "react";
 import { useParams, Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
-import { Plus, ChevronRight, ChevronLeft, FileWarning, DollarSign, FolderOpen, ClipboardList } from "lucide-react";
+import { Plus, ChevronRight, ChevronLeft, FileWarning, DollarSign, FolderOpen, ClipboardList, FileText } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import StatusBadge from "@/components/StatusBadge";
 import { formatCurrency, formatDate } from "@/lib/format";
 import DrawFormDialog from "@/components/draws/DrawFormDialog";
 import DrawActionsMenu from "@/components/draws/DrawActionsMenu";
+import ProjectReleasesDialog from "@/components/draws/ProjectReleasesDialog";
 
 export default function DrawList() {
   const { clientId } = useParams();
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [releasesOpen, setReleasesOpen] = useState(false);
 
   const { data: client } = useQuery({
     queryKey: ["client", clientId],
@@ -55,7 +57,12 @@ export default function DrawList() {
           <h1 className="text-2xl font-bold text-slate-900">{client?.name || "Draws"}</h1>
           <p className="text-sm text-slate-500">Draw cycles for {client?.name || "this client"}</p>
         </div>
-        <Button onClick={() => setDialogOpen(true)} className="shrink-0"><Plus className="w-4 h-4 mr-1.5" />New Draw</Button>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button variant="outline" onClick={() => setReleasesOpen(true)}>
+            <FileText className="w-4 h-4 mr-1.5" />Project Release
+          </Button>
+          <Button onClick={() => setDialogOpen(true)}><Plus className="w-4 h-4 mr-1.5" />New Draw</Button>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-6">
@@ -151,6 +158,7 @@ export default function DrawList() {
       </div>
 
       <DrawFormDialog open={dialogOpen} onOpenChange={setDialogOpen} clientId={clientId} showLenderFields={client?.track_lenders !== false} />
+      <ProjectReleasesDialog open={releasesOpen} onOpenChange={setReleasesOpen} clientId={clientId} />
     </div>
   );
 }
