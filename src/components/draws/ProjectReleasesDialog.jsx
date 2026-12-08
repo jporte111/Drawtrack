@@ -1,21 +1,19 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { base44 } from "@/api/base44Client";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
-import { FileText, Loader2 } from "lucide-react";
+import { FileText, Loader2, ExternalLink } from "lucide-react";
 import { formatCurrency } from "@/lib/format";
 import useProjectVendorTotals from "@/hooks/useProjectVendorTotals";
+import { buildProjectReleasePdf } from "@/lib/projectReleasePdf";
 
-// One unconditional lien release per vendor, carrying that vendor's total across
-// every draw in the project.
+// One unconditional lien release for the whole project: every draw, every vendor.
 export default function ProjectReleasesDialog({ open, onOpenChange, clientId }) {
   const queryClient = useQueryClient();
-  const [selected, setSelected] = useState({});
-  const [savedByKey, setSavedByKey] = useState({});
-  const [busy, setBusy] = useState(null); // { done, total }
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [releaseUrl, setReleaseUrl] = useState(null);
 
   const { data: client } = useQuery({
     queryKey: ["client", clientId],
@@ -28,130 +26,88 @@ export default function ProjectReleasesDialog({ open, onOpenChange, clientId }) 
     queryFn: () => base44.entities.Vendor.list(),
     enabled: open,
   });
-  const { data: clientVendors = [] } = useQuery({
-    queryKey: ["clientVendors", clientId],
-    queryFn: () => base44.entities.ClientVendor.filter({ client_id: clientId }),
-    enabled: !!clientId && open,
-  });
   const { data: allDocs = [] } = useQuery({
     queryKey: ["documents"],
     queryFn: () => base44.entities.Document.list(),
     enabled: open,
   });
 
-  const vendorMap = useMemo(() => new Map(vendors.map((v) => [v.id, v])), [vendors]);
-  const cvByVendor = useMemo(() => new Map(clientVendors.map((cv) => [cv.vendor_id, cv])), [clientVendors]);
-  const existingByCV = useMemo(() => {
-    const cvIds = new Set(clientVendors.map((cv) => cv.id));
-    const map = new Map();
-    allDocs.forEach((d) => {
-      if (d.document_type === "unconditional_lien_release" && cvIds.has(d.client_vendor_id)) {
-        map.set(d.client_vendor_id, d);
-      }
-    });
-    return map;
-  }, [allDocs, clientVendors]);
+  const vendorMap = new Map(vendors.map((v) => [v.id, v]));
+  const rows = Object.entries(projectTotals?.totalsByVendor || {})
+    .map(([key, t]) => ({
+      key,
+      ...t,
+      name: vendorMap.get(t.vendorId)?.name || t.vendorName || "Unassigned",
+    }))
+    .filter((r) => r.gross > 0)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
-  const rows = useMemo(
-    () =>
-      Object.entries(projectTotals?.totalsByVendor || {})
-        .map(([key, t]) => ({
-          key,
-          ...t,
-          name: vendorMap.get(t.vendorId)?.name || t.vendorName || "Unassigned",
-          existing: t.vendorId ? existingByCV.get(cvByVendor.get(t.vendorId)?.id) : null,
-        }))
-        .filter((r) => r.gross > 0)
-        .sort((a, b) => a.name.localeCompare(b.name)),
-    [projectTotals, vendorMap, existingByCV, cvByVendor],
+  const totals = rows.reduce(
+    (acc, r) => {
+      acc.gross += r.gross;
+      acc.retained += r.retained;
+      acc.net += r.net;
+      acc.invoices += r.invoiceCount;
+      r.drawIds.forEach((id) => acc.drawIds.add(id));
+      if (r.throughDate > acc.throughDate) acc.throughDate = r.throughDate;
+      return acc;
+    },
+    { gross: 0, retained: 0, net: 0, invoices: 0, drawIds: new Set(), throughDate: "" },
   );
+
+  const existing = allDocs.find(
+    (d) =>
+      d.client_id === clientId &&
+      d.document_type === "unconditional_lien_release" &&
+      !d.client_vendor_id &&
+      !d.draw_vendor_id,
+  );
+  const openUrl = releaseUrl || existing?.file_url || null;
 
   useEffect(() => {
     if (!open) {
-      setSelected({});
-      setBusy(null);
+      setBusy(false);
       setError(null);
-      return;
+      setReleaseUrl(null);
     }
-    setSelected((prev) => {
-      if (Object.keys(prev).length > 0) return prev;
-      const next = {};
-      rows.forEach((r) => {
-        next[r.key] = !r.existing?.file_url;
-      });
-      return next;
-    });
-  }, [open, rows]);
-
-  const targets = rows.filter((r) => selected[r.key]);
-  const selectedTotal = targets.reduce((s, r) => s + r.net, 0);
-
-  const toggle = (key) => setSelected((prev) => ({ ...prev, [key]: !prev[key] }));
+  }, [open]);
 
   const handleGenerate = async () => {
-    if (targets.length === 0) return;
-    setBusy({ done: 0, total: targets.length });
+    setBusy(true);
     setError(null);
-    const saved = { ...savedByKey };
     try {
-      for (let i = 0; i < targets.length; i++) {
-        const row = targets[i];
-        const res = await base44.functions.invoke("generateLienReleaseForm", {
-          form_type: "unconditional",
-          vendor_name: row.name,
-          project_name: client?.project_name || "",
-          draw_amount: row.net,
-          fields: {
-            claimant: row.name,
-            customer: client?.name || "",
-            owner: client?.name || "",
-            location: client?.address || client?.project_name || "",
-            through_date: row.throughDate || projectTotals?.latestDrawDate || "",
-            amount: row.net,
-          },
-        });
-        const data = res.data;
-        const byteChars = atob(data.pdf_base64);
-        const bytes = new Uint8Array(byteChars.length);
-        for (let j = 0; j < byteChars.length; j++) bytes[j] = byteChars.charCodeAt(j);
-        const file = new File([bytes], data.filename, { type: "application/pdf" });
-        const up = await base44.integrations.Core.UploadFile({ file });
+      const { blob, fileName } = await buildProjectReleasePdf({
+        clientName: client?.name || "",
+        projectName: client?.project_name || "",
+        location: client?.address || "",
+        throughDate: totals.throughDate || projectTotals?.latestDrawDate || "",
+        draws: projectTotals?.draws || [],
+        vendors: rows.map((r) => ({ name: r.name, invoiceCount: r.invoiceCount, amount: r.net })),
+        totalGross: totals.gross,
+        totalRetained: totals.retained,
+        totalNet: totals.net,
+      });
+      const file = new File([blob], fileName, { type: "application/pdf" });
+      const up = await base44.integrations.Core.UploadFile({ file });
 
-        let cv = row.vendorId ? cvByVendor.get(row.vendorId) : null;
-        if (!cv && row.vendorId) {
-          cv = await base44.entities.ClientVendor.create({
-            client_id: clientId,
-            vendor_id: row.vendorId,
-            status: "active",
-          });
-        }
-        const patch = {
-          file_url: up.file_url,
-          status: "complete",
-          amount: row.net,
-          source: "manual",
-        };
-        const existingId = saved[row.key] || row.existing?.id;
-        if (existingId) {
-          await base44.entities.Document.update(existingId, patch);
-          saved[row.key] = existingId;
-        } else {
-          const created = await base44.entities.Document.create({
-            client_vendor_id: cv?.id,
-            document_type: "unconditional_lien_release",
-            ...patch,
-          });
-          saved[row.key] = created.id;
-        }
-        setSavedByKey({ ...saved });
-        setBusy({ done: i + 1, total: targets.length });
-      }
+      const patch = {
+        client_id: clientId,
+        document_type: "unconditional_lien_release",
+        file_url: up.file_url,
+        amount: totals.net,
+        status: "complete",
+        source: "manual",
+        notes: `Project-wide release — ${rows.length} vendors across ${totals.drawIds.size} draws`,
+      };
+      if (existing) await base44.entities.Document.update(existing.id, patch);
+      else await base44.entities.Document.create(patch);
+
+      setReleaseUrl(up.file_url);
       queryClient.invalidateQueries({ queryKey: ["documents"] });
-      queryClient.invalidateQueries({ queryKey: ["clientVendors", clientId] });
     } catch (e) {
-      setError(e.message || "Failed to generate releases");
+      setError(e.message || "Failed to generate release");
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
@@ -159,9 +115,9 @@ export default function ProjectReleasesDialog({ open, onOpenChange, clientId }) 
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-2xl">
         <DialogHeader>
-          <DialogTitle>Project Unconditional Releases</DialogTitle>
+          <DialogTitle>Project Lien Release</DialogTitle>
           <DialogDescription>
-            One unconditional lien release per vendor, covering that vendor's total across every draw in this project.
+            One unconditional lien release covering every draw and every vendor on this project, with a schedule of the amounts released.
           </DialogDescription>
         </DialogHeader>
 
@@ -176,56 +132,81 @@ export default function ProjectReleasesDialog({ open, onOpenChange, clientId }) 
             No invoices on this project yet.
           </div>
         ) : (
-          <div className="max-h-[50vh] overflow-y-auto -mx-1 px-1">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="text-left text-xs text-slate-500 uppercase tracking-wide border-b">
-                  <th className="py-2 pr-2 w-8"></th>
-                  <th className="py-2 pr-2 font-semibold">Vendor</th>
-                  <th className="py-2 pr-2 font-semibold text-center">Invoices</th>
-                  <th className="py-2 font-semibold text-right">Project Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r) => (
-                  <tr key={r.key} className="border-b last:border-0">
-                    <td className="py-2 pr-2 align-top">
-                      <Checkbox
-                        checked={!!selected[r.key]}
-                        onCheckedChange={() => toggle(r.key)}
-                        disabled={!!busy}
-                      />
-                    </td>
-                    <td className="py-2 pr-2 align-top">
-                      <div className="font-medium text-slate-900">{r.name}</div>
-                      <div className="text-xs text-slate-500">
-                        {r.invoiceCount} invoice{r.invoiceCount === 1 ? "" : "s"} across {r.drawIds.length} draw{r.drawIds.length === 1 ? "" : "s"}
-                        {r.existing?.file_url ? " · release on file" : ""}
-                      </div>
-                    </td>
-                    <td className="py-2 pr-2 text-center text-slate-600 align-top">{r.invoiceCount}</td>
-                    <td className="py-2 text-right font-medium tabular-nums align-top">{formatCurrency(r.net)}</td>
+          <>
+            <div className="bg-slate-50 rounded-lg p-4 space-y-2 text-sm">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Vendors covered:</span>
+                <span className="font-medium text-slate-900">{rows.length}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Draws covered:</span>
+                <span className="font-medium text-slate-900">{totals.drawIds.size}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Total invoiced:</span>
+                <span className="font-medium text-slate-900">{formatCurrency(totals.gross)}</span>
+              </div>
+              {totals.retained > 0 && (
+                <div className="flex justify-between">
+                  <span className="text-slate-500">Less retention withheld:</span>
+                  <span className="font-medium text-slate-900">−{formatCurrency(totals.retained)}</span>
+                </div>
+              )}
+              <div className="flex justify-between border-t pt-2">
+                <span className="text-slate-600">Amount released:</span>
+                <span className="font-semibold text-slate-900">{formatCurrency(totals.net)}</span>
+              </div>
+            </div>
+
+            <div className="max-h-[40vh] overflow-y-auto -mx-1 px-1">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left text-xs text-slate-500 uppercase tracking-wide border-b">
+                    <th className="py-2 pr-2 font-semibold">Vendor</th>
+                    <th className="py-2 pr-2 font-semibold text-center">Invoices</th>
+                    <th className="py-2 font-semibold text-right">Amount</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.key} className="border-b last:border-0">
+                      <td className="py-2 pr-2 align-top">
+                        <div className="font-medium text-slate-900">{r.name}</div>
+                        <div className="text-xs text-slate-500">
+                          {r.invoiceCount} invoice{r.invoiceCount === 1 ? "" : "s"} across {r.drawIds.length} draw{r.drawIds.length === 1 ? "" : "s"}
+                        </div>
+                      </td>
+                      <td className="py-2 pr-2 text-center text-slate-600 align-top">{r.invoiceCount}</td>
+                      <td className="py-2 text-right font-medium tabular-nums align-top">{formatCurrency(r.net)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
         )}
 
-        <DialogFooter className="sm:items-center sm:justify-between gap-2">
-          <div className="text-sm text-slate-600">
-            {targets.length} selected · {formatCurrency(selectedTotal)}
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" onClick={() => onOpenChange(false)} disabled={!!busy}>Close</Button>
-            <Button onClick={handleGenerate} disabled={!!busy || targets.length === 0}>
-              {busy ? (
-                <><Loader2 className="w-4 h-4 mr-1 animate-spin" />Generating {busy.done + 1} of {busy.total}...</>
-              ) : (
-                <><FileText className="w-4 h-4 mr-1" />Generate {targets.length} Release{targets.length === 1 ? "" : "s"}</>
-              )}
-            </Button>
-          </div>
+        {openUrl && (
+          <a
+            href={openUrl}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-sm text-slate-700 underline underline-offset-4"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            {existing ? "Open the release on file" : "Open generated release"}
+          </a>
+        )}
+
+        <DialogFooter>
+          <Button variant="outline" onClick={() => onOpenChange(false)} disabled={busy}>Close</Button>
+          <Button onClick={handleGenerate} disabled={busy || rows.length === 0}>
+            {busy ? (
+              <><Loader2 className="w-4 h-4 mr-1 animate-spin" />Generating...</>
+            ) : (
+              <><FileText className="w-4 h-4 mr-1" />Generate Release</>
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

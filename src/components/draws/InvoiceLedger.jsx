@@ -573,7 +573,7 @@ export default function InvoiceLedger({ drawId }) {
             onClick={() => setReleasesOpen(true)}
             disabled={lineCount === 0}
           >
-            <FileText className="w-4 h-4 mr-1" />Project Releases
+            <FileText className="w-4 h-4 mr-1" />Project Release
           </Button>
           <Button
             size="sm"
